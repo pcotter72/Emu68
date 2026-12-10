@@ -902,7 +902,18 @@ struct M68KTranslationUnit *M68K_VerifyUnitCRC32(struct M68KTranslationUnit *uni
 struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
 {
     const uint8_t icnt = ((__m68k_state->JIT_CONTROL >> JCCB_INSN_DEPTH) & JCCB_INSN_DEPTH_MASK) - 1;
-    const uint32_t initial_alloc = sizeof(struct M68KTranslationUnit) + ((uint32_t)icnt + 1) * 256;
+    /*
+        Room for the ARM code: 64 instructions per m68k instruction, plus one more block of 64 for the
+        fixed part every unit carries (prologue, epilogue, exit blocks). Without that extra block a
+        unit limited to one m68k instruction (ICNT=1) has only 64 ARM instructions, and a lone RTE
+        needs 65 - M68K_Translate then stops the CPU. The unit is trimmed to its real length below,
+        so the extra block is only held during translation.
+        Measured (QEMU, VARIANT=none, b10239e, ICNT=1): a one-instruction unit needs at least 42 ARM
+        instructions, a lone RTE 65 (of now 128), STOP 51. This is a margin, not a bound: one m68k
+        instruction needing more than 64 + its share of 64 would still overflow.
+    */
+    const uint32_t code_words = ((uint32_t)icnt + 2) * 64;
+    const uint32_t initial_alloc = sizeof(struct M68KTranslationUnit) + code_words * 4;
     struct M68KTranslationUnit *unit = NULL;
     uintptr_t hash = (uintptr_t)m68kcodeptr;
     uint16_t *orig_m68kcodeptr = m68kcodeptr;
@@ -961,7 +972,7 @@ struct M68KTranslationUnit *M68K_GetTranslationUnit(uint16_t *m68kcodeptr)
         }
     } while(unit == NULL);
 
-    uintptr_t line_length = M68K_Translate(m68kcodeptr, &unit->mt_ARMCode[0], &unit->mt_ARMCode[((uint32_t)icnt + 1) * 64]);
+    uintptr_t line_length = M68K_Translate(m68kcodeptr, &unit->mt_ARMCode[0], &unit->mt_ARMCode[code_words]);
     uintptr_t arm_insn_count = line_length/4 - 1;
 
     uintptr_t unit_length = (line_length + 63 + sizeof(struct M68KTranslationUnit)) & ~63;
