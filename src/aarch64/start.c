@@ -1135,6 +1135,21 @@ void boot(void *dtree)
                 reg[0] + reg[1] - 1, 
                 reg[1] >> 20);
             mmu_map(reg[0], reg[0], reg[1], MMU_ACCESS | MMU_ISHARE | MMU_ALLOW_EL0 | MMU_ATTR_UNCACHED, 0);
+
+            /*
+                Clear the unicam receive buffer. Nothing writes it before the capture starts, and a
+                source may not fill a whole frame: the Framethrower sends 527 of 576 rows in NTSC.
+                Without the clear those rows show whatever the RAM held (a white or grey bar below
+                an NTSC picture). Base 0 means mmu.c did not place the block (unicam.resource then
+                allocates its own buffer): never clear there.
+            */
+            if (reg[0] != 0 && (reg[0] & 7) == 0)
+            {
+                volatile uint64_t *ubuf = (volatile uint64_t *)(uintptr_t)reg[0];
+                for (uint32_t i = 0; i < reg[1] / 8; i++)
+                    ubuf[i] = 0;
+                asm volatile("dsb sy":::"memory");
+            }
         }
 
         if ((p = dt_find_property(dt_find_node("/emu68/cma@0"), "reg"))) {
