@@ -19,6 +19,34 @@
 
 register uint64_t (*ARMCode)() __asm__("x12");
 
+extern "C" void check_cacr();
+
+/*
+    MOVEC to CACR must do the same I-cache bookkeeping as the JIT one (M68k_LINE4.c),
+    or the next IE 1->0 change seen by the JIT is missed. check_cacr() and the functions
+    it calls (tlsf_free) are built without the interpreter's fixed registers, so x13..x18
+    (A0-A4 and PC) are scratch registers for them: save them around the call, as the
+    JIT saves x0..x30 around its call.
+*/
+static void interp_check_cacr()
+{
+    uint64_t save[6];
+
+    asm volatile(
+        "stp x13, x14, [%0]\n\t"
+        "stp x15, x16, [%0, #16]\n\t"
+        "stp x17, x18, [%0, #32]"
+        :: "r"(save) : "memory");
+
+    check_cacr();
+
+    asm volatile(
+        "ldp x13, x14, [%0]\n\t"
+        "ldp x15, x16, [%0, #16]\n\t"
+        "ldp x17, x18, [%0, #32]"
+        :: "r"(save) : "memory");
+}
+
 extern "C" {
 
 void do_reset();
@@ -468,7 +496,7 @@ void MOVEC(uint32_t opcode)
             switch (cr) {
                 case 0x000: ctx->SFC = dn & 7;                      break;
                 case 0x001: ctx->DFC = dn & 7;                      break;
-                case 0x002: CACR = dn & 0x80008000; ARMCode = 0;    break;
+                case 0x002: CACR = dn & 0x80008000; interp_check_cacr(); ARMCode = 0;    break;
                 case 0x003: ctx->TCR = (dn & 0xc000);               break;
                 case 0x004: ctx->ITT0 = dn & ~0x1c9b;               break;
                 case 0x005: ctx->ITT1 = dn & ~0x1c9b;               break;
